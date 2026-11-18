@@ -1,0 +1,8 @@
+import React from 'react';
+import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
+import { C, styles } from '../theme';
+export function Button({ title, onPress, disabled, color = C.gold, small = false }: { title: string; onPress: () => void; disabled?: boolean; color?: string; small?: boolean }) { return <Pressable onPress={onPress} disabled={disabled} style={({ pressed }) => [styles.button, { backgroundColor: disabled ? '#51483e' : color, opacity: pressed ? 0.78 : 1, paddingVertical: small ? 9 : 13 }, disabled && { borderColor: '#65594c' }]}><Text style={styles.buttonText}>{title}</Text></Pressable>; }
+export function Panel({ children, style }: { children: React.ReactNode; style?: any }) { return <View style={[styles.panel, style]}>{children}</View>; }
+export function Field({ label, value, onChangeText, secureTextEntry, keyboardType = 'default', placeholder }: any) { return <View style={{ marginBottom: 14 }}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChangeText} secureTextEntry={secureTextEntry} keyboardType={keyboardType} autoCapitalize="none" placeholder={placeholder} placeholderTextColor="#75695c" style={styles.input} /></View>; }
+export function Loading({ message }: { message: string }) { return <View style={styles.center}><ActivityIndicator size="large" color={C.gold} /><Text style={styles.loadingText}>{message}</Text></View>; }
+export function HealthBar({ value, max, color }: { value: number; max: number; color: string }) { return <View style={styles.bar}><View style={[styles.barFill, { width: `${Math.max(0, Math.min(100, value / Math.max(1, max) * 100))}%`, backgroundColor: color }]} /></View>; }
