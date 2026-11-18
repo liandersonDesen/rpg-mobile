@@ -5,10 +5,16 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "splash": {
-      "backgroundColor": "#100d0a",
-      "resizeMode": "contain"
-    },
+    "plugins": [
+  [
+    "expo-splash-screen",
+    {
+      "backgroundColor": "#ffffff",
+      "image": "./assets/images/splash-icon.png",
+      "imageWidth": 200
+    }
+  ]
+],
     "assetBundlePatterns": ["**/*"],
     "android": { "package": "com.eldrhaven.rpg" },
     "ios": { "bundleIdentifier": "com.eldrhaven.rpg" }
