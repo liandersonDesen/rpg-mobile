@@ -10,11 +10,11 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NavigationBar } from 'expo-navigation-bar';
 
-import { setUnauthorizedHandler, api } from './src/api';
-import { authService } from './src/services';
+import { setUnauthorizedHandler, api } from './src/serivces/api';
+import { authService } from './src/serivces/services';
 import type { Classe, Personagem } from './src/types';
 
-import { BG } from './src/assets';
+import { BG } from './src/constants/assets';
 import { styles } from './src/theme';
 import { Button, Loading, Panel } from './src/components/ui';
 

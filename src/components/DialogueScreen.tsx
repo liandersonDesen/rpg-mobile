@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 
-import { DIALOGUE_AVATARS } from '../assets';
+import { DIALOGUE_AVATARS } from '../constants/assets';
 import type { Fala } from '../types';
 
 type DialogueScreenProps = {

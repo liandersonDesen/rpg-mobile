@@ -14,14 +14,14 @@ import {
   inimigoService,
   batalhaService,
   personagemService,
-} from '../services';
+} from '../serivces/services';
 
 import {
   MAPS,
   SPRITES,
-} from '../assets';
+} from '../constants/assets';
 
-import { niveis } from '../niveis';
+import { niveis } from '../constants/niveis';
 import { styles } from '../theme';
 
 import {

@@ -1,5 +1,5 @@
 
-import type { Classe } from './types';
+import type { Classe } from '../types';
 
 // Fundos
 export const BG = require('../../assets/background/fundo_cinzas.jpg');

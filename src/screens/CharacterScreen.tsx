@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Image, ImageBackground, Pressable, SafeAreaView, ScrollView, Text, View } from 'react-native';
-import { avatarService, personagemService } from '../services';
-import { BG, SPRITES } from '../assets';
+import { avatarService, personagemService } from '../serivces/services';
+import { BG, SPRITES } from '../constants/assets';
 import { C, styles } from '../theme';
 import { Button, Field, Loading, Panel } from '../components/ui';
 import type { AvatarResposta, Classe, Personagem } from '../types';

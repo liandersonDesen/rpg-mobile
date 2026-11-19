@@ -10,9 +10,9 @@ import {
 import {
   batalhaService,
   magiaService,
-} from '../services';
+} from '../serivces/services';
 
-import { FIGHTERS } from '../assets';
+import { FIGHTERS } from '../constants/assets';
 import { styles } from '../theme';
 
 import {

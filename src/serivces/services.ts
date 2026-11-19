@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { AvatarResposta, Batalha, Classe, DescansoResposta, Magia, Personagem, TokenResposta, TurnoResposta } from './types';
+import type { AvatarResposta, Batalha, Classe, DescansoResposta, Magia, Personagem, TokenResposta, TurnoResposta } from '../types';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const authService = {

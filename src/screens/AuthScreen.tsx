@@ -10,8 +10,8 @@ import {
   View,
 } from 'react-native';
 
-import { authService } from '../services';
-import { BG } from '../assets';
+import { authService } from '../serivces/services';
+import { BG } from '../constants/assets';
 import { styles } from '../theme';
 
 import {
