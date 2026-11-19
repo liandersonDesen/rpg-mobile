@@ -1,4 +1,3 @@
-
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
@@ -23,29 +22,63 @@ import AuthScreen from './src/screens/AuthScreen';
 import CharacterScreen from './src/screens/CharacterScreen';
 import GameScreen from './src/screens/GameScreen';
 
+const FRASES_CARREGAMENTO = [
+  'Limpando a ferrugem das armaduras...',
+  'Afiando espadas e polindo escudos...',
+  'Acendendo as tochas nas masmorras escuras...',
+  'Subornando o estalajadeiro por um quarto limpo...',
+  'Consultando pergaminhos antigos na biblioteca de Eldrhaven...',
+  'Evitando dragões adormecidos nas montanhas...',
+  'Verificando se há monstros debaixo da cama do mago...',
+  'Misturando poções de mana com um toque de cautela...',
+  'Contando as moedas de ouro na bolsa...',
+  'Ajustando o brilho das pedras mágicas...',
+];
+
+const MAX_TENTATIVAS = 15;
+
 export default function App() {
   const [server, setServer] = useState<'checking' | 'online' | 'offline'>('checking');
   const [characterId, setCharacterId] = useState<string | null>(null);
   const [characterClass, setCharacterClass] = useState<Classe>('guerreiro');
   const [screen, setScreen] = useState<'login' | 'register' | 'characters' | 'game'>('login');
   const [sessionReady, setSessionReady] = useState(false);
+  const [fraseIndex, setFraseIndex] = useState(0);
 
   const checkServer = useCallback(async () => {
     setServer('checking');
+    setFraseIndex(0);
 
-    for (let attempt = 0; attempt < 45; attempt += 1) {
-      if (await api.checkStatus()) {
+    for (let attempt = 1; attempt <= MAX_TENTATIVAS; attempt += 1) {
+      const isOnline = await api.checkStatus();
+
+      if (isOnline) {
         setServer('online');
         return;
       }
 
-      if (attempt < 44) {
+      if (attempt < MAX_TENTATIVAS) {
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
     }
 
     setServer('offline');
   }, []);
+
+  // Alterna as frases enquanto verifica a conexão com o servidor.
+  useEffect(() => {
+    if (server !== 'checking') {
+      return;
+    }
+
+    const interval = setInterval(() => {
+      setFraseIndex(previous => (
+        previous + 1
+      ) % FRASES_CARREGAMENTO.length);
+    }, 2500);
+
+    return () => clearInterval(interval);
+  }, [server]);
 
   // Carrega a sessão salva.
   useEffect(() => {
@@ -143,7 +176,7 @@ export default function App() {
     return (
       <ImageBackground source={BG} style={styles.background}>
         <View style={styles.scrim}>
-          <Loading message="Acendendo as tochas e abrindo os portões de Eldrhaven..." />
+          <Loading message={FRASES_CARREGAMENTO[fraseIndex]} />
         </View>
       </ImageBackground>
     );
