@@ -262,24 +262,11 @@ export default function BattleScreen({
       <View style={styles.battleScreen}>
         {/* ÁREA DOS COMBATENTES */}
         <View style={styles.battleArena}>
-          {/* INIMIGO */}
+          {/* CONTÊINER DO INIMIGO, INIMIGO */}
           <View style={styles.battleSide}>
-            <Image
-              source={enemyImage}
-              resizeMode="contain"
-              style={[
-                styles.battleEnemyImage,
-                { height: fighterHeight },
-              ]}
-            />
-
             <Panel style={styles.battleInfoPanel}>
-              <Text
-                numberOfLines={1}
-                style={styles.battleName}
-              >
-                {foe.nome.toUpperCase()}{' '}
-                {foe.chefe ? '👑' : ''}
+              <Text numberOfLines={1} style={styles.battleName}>
+                {foe.nome.toUpperCase()} {foe.chefe ? '👑' : ''}
               </Text>
 
               <Text style={styles.battleMeta}>
@@ -296,6 +283,15 @@ export default function BattleScreen({
                 {foe.vida_atual}/{foe.vida_maxima} HP
               </Text>
             </Panel>
+
+            <Image
+              source={enemyImage}
+              resizeMode="contain"
+              style={[
+                styles.battleEnemyImage,
+                { height: fighterHeight },
+              ]}
+            />
           </View>
 
           <Text style={styles.battleVersus}>
