@@ -3,20 +3,31 @@
     "name": "Cinzas de Eldrhaven",
     "slug": "cinzas-de-eldrhaven",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "landscape",
     "userInterfaceStyle": "dark",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "plugins": [
-  [
-    "expo-splash-screen",
-    {
-      "backgroundColor": "#ffffff",
-      "image": "./assets/images/splash-icon.png",
-      "imageWidth": 200
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#100d0a",
+          "resizeMode": "contain"
+        }
+      ],
+      [
+        "expo-navigation-bar",
+        {
+          "hidden": true
+        }
+      ]
+    ],
+    "android": {
+      "package": "com.eldrhaven.rpg"
+    },
+    "ios": {
+      "bundleIdentifier": "com.eldrhaven.rpg"
     }
-  ]
-],
-    "assetBundlePatterns": ["**/*"],
-    "android": { "package": "com.eldrhaven.rpg" },
-    "ios": { "bundleIdentifier": "com.eldrhaven.rpg" }
   }
 }
