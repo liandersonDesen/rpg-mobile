@@ -1,3 +1,4 @@
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
@@ -18,8 +19,6 @@ import {
 import {
   MAPS,
   SPRITES,
-  FIGHTERS,
-  NPCS,
 } from '../assets';
 
 import { niveis } from '../niveis';
@@ -33,6 +32,7 @@ import {
 } from '../components/ui';
 
 import BattleScreen from './BattleScreen';
+import DialogueScreen from '../components/DialogueScreen';
 import DirectionalControl from '../components/DirectionalControl';
 import VirtualJoystick from '../components/VirtualJoystick';
 import StatusHUD from '../components/StatusHUD';
@@ -108,8 +108,6 @@ function pointInsideTrigger(
   );
 }
 
-// Estes componentes ficam fora de GameScreen.
-// Assim, digitar no campo de senha não os recria e não perde o foco.
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
     <Text
@@ -368,7 +366,6 @@ export default function GameScreen({
 
     const done = completed[level] || [];
 
-    // Identifica os gatilhos dos quais o personagem saiu neste movimento.
     const exitedTriggersThisMove = new Set<string>();
 
     for (const key of Array.from(awaitingTriggerExit.current)) {
@@ -391,8 +388,6 @@ export default function GameScreen({
 
       if (!stillInside) {
         awaitingTriggerExit.current.delete(key);
-
-        // Impede uma nova ativação no mesmo movimento em que saiu.
         exitedTriggersThisMove.add(key);
       }
     }
@@ -406,8 +401,6 @@ export default function GameScreen({
 
       if (done.includes(index)) return;
 
-      // Não ativa enquanto estiver aguardando a saída.
-      // Também não ativa novamente no próprio movimento de saída.
       if (
         awaitingTriggerExit.current.has(key) ||
         exitedTriggersThisMove.has(key)
@@ -443,11 +436,9 @@ export default function GameScreen({
       }
 
       posRef.current = next;
-
       setPos(next);
 
       movementBlockedRef.current = true;
-
       stopMove();
 
       if (trigger.tipo === 'luta') {
@@ -460,7 +451,6 @@ export default function GameScreen({
         );
 
         setBattleTrigger(triggerIndex);
-
         setBattle(true);
 
         return;
@@ -469,6 +459,9 @@ export default function GameScreen({
       if (trigger.tipo === 'historia') {
         setDialogueTrigger(triggerIndex);
 
+        const playerAvatar =
+          (player?.avatar as Classe) || initialClass;
+
         const lines: Fala[] =
           trigger.idDialogo === 'conversa_elfa'
             ? [
@@ -476,11 +469,13 @@ export default function GameScreen({
                   personagem: 'esquerda',
                   nome: player?.nome || 'Aventureiro',
                   texto: 'Saudações, senhora da floresta. Você viu por onde o monstro fugiu?',
+                  avatar: playerAvatar,
                 },
                 {
                   personagem: 'direita',
                   nome: 'Elfa Sylph',
                   texto: 'Cuidado, aventureiro. A criatura se escondeu nas cavernas ao norte.',
+                  avatar: 'elfa',
                 },
               ]
             : trigger.idDialogo === 'conversa_anao'
@@ -489,11 +484,13 @@ export default function GameScreen({
                   personagem: 'esquerda',
                   nome: player?.nome || 'Aventureiro',
                   texto: 'Com licença, mestre ferreiro! Preciso de ajuda para consertar minha espada.',
+                  avatar: playerAvatar,
                 },
                 {
                   personagem: 'direita',
                   nome: 'Anão Brokk',
                   texto: 'Bah! Essa lâmina está cega. Vai me custar 50 moedas de ouro para amolar!',
+                  avatar: 'anao',
                 },
               ]
             : [
@@ -568,6 +565,7 @@ export default function GameScreen({
     dialogue,
     devModal,
     enemies,
+    initialClass,
     level,
     menu,
     player,
@@ -612,7 +610,6 @@ export default function GameScreen({
 
     if (battleTrigger !== null) {
       if (result === 'vitoria') {
-        // Somente a vitória remove definitivamente o gatilho.
         setCompleted(old => ({
           ...old,
           [level]: Array.from(new Set([
@@ -621,8 +618,6 @@ export default function GameScreen({
           ])),
         }));
       } else if (result !== 'derrota') {
-        // Na fuga, o gatilho continua disponível,
-        // mas exige que o personagem saia antes de retornar.
         awaitingTriggerExit.current.add(
           `${level}:${battleTrigger}`
         );
@@ -636,6 +631,27 @@ export default function GameScreen({
     setBattleTrigger(null);
 
     void loadData();
+  };
+
+  const finishDialogue = () => {
+    if (!dialogue) return;
+
+    if (dialogueIndex + 1 < dialogue.length) {
+      setDialogueIndex(index => index + 1);
+      return;
+    }
+
+    setDialogue(null);
+    setDialogueIndex(0);
+
+    if (dialogueTrigger !== null) {
+      awaitingTriggerExit.current.add(
+        `${level}:${dialogueTrigger}`
+      );
+    }
+
+    setDialogueTrigger(null);
+    movementBlockedRef.current = false;
   };
 
   if (loading) {
@@ -661,14 +677,6 @@ export default function GameScreen({
     SPRITES[currentClass] || SPRITES.guerreiro;
 
   const currentLine = dialogue?.[dialogueIndex];
-
-  // As imagens específicas dos personagens de diálogo
-  // serão ajustadas na próxima etapa.
-  const dialoguePortrait = currentLine?.nome.includes('Elfa')
-    ? NPCS.elfa
-    : currentLine?.nome.includes('Anão')
-    ? NPCS.anao
-    : FIGHTERS[currentClass] || FIGHTERS.guerreiro;
 
   const closeDevModal = () => {
     setDevModal(false);
@@ -1002,61 +1010,18 @@ export default function GameScreen({
 
       {/* DIÁLOGO */}
       {currentLine && (
-        <View style={styles.dialogueBackdrop}>
-          <View style={styles.dialogueBox}>
-            <Image
-              source={dialoguePortrait}
-              resizeMode="contain"
-              style={styles.dialoguePortrait}
-            />
-
-            <View style={styles.dialogueContent}>
-              <Text style={styles.dialogueName}>
-                {currentLine.nome}
-              </Text>
-
-              <Text style={styles.dialogueText}>
-                {currentLine.texto}
-              </Text>
-
-              <Button
-                title={
-                  dialogueIndex + 1 < (dialogue?.length || 0)
-                    ? 'CONTINUAR  ▶'
-                    : 'FECHAR  ✕'
-                }
-                small
-                onPress={() => {
-                  if (
-                    dialogue &&
-                    dialogueIndex + 1 < dialogue.length
-                  ) {
-                    setDialogueIndex(dialogueIndex + 1);
-                  } else {
-                    setDialogue(null);
-                    setDialogueIndex(0);
-
-                    if (dialogueTrigger !== null) {
-                      awaitingTriggerExit.current.add(
-                        `${level}:${dialogueTrigger}`
-                      );
-                    }
-
-                    setDialogueTrigger(null);
-
-                    movementBlockedRef.current = false;
-                  }
-                }}
-              />
-            </View>
-          </View>
-        </View>
+        <DialogueScreen
+          fala={currentLine}
+          hasNext={
+            dialogueIndex + 1 < (dialogue?.length || 0)
+          }
+          onNext={finishDialogue}
+        />
       )}
 
       {/* MODAL DO DESENVOLVEDOR */}
       {devModal && (
         <View style={styles.menuBackdrop}>
-          {/* Área externa: tocar aqui fecha o modal. */}
           <Pressable
             onPress={closeDevModal}
             style={{
@@ -1068,7 +1033,6 @@ export default function GameScreen({
             }}
           />
 
-          {/* O conteúdo não fica mais dentro de um Pressable. */}
           <View
             style={{
               width: '88%',
