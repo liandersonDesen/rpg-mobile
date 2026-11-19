@@ -3,8 +3,8 @@ import {
   Image,
   Pressable,
   SafeAreaView,
+  ScrollView,
   Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -27,12 +27,14 @@ import { styles } from '../theme';
 
 import {
   Button,
+  Field,
   Loading,
   Panel,
 } from '../components/ui';
 
 import BattleScreen from './BattleScreen';
 import DirectionalControl from '../components/DirectionalControl';
+import VirtualJoystick from '../components/VirtualJoystick';
 import StatusHUD from '../components/StatusHUD';
 
 import type {
@@ -48,6 +50,105 @@ type GameScreenProps = {
   onHeroDead: () => void;
   onChangeCharacter: () => void;
 };
+
+function segmentRectEntry(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number
+): number | null {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  const clip = (p: number, q: number) => {
+    if (p === 0) return q >= 0;
+
+    const ratio = q / p;
+
+    if (p < 0) {
+      if (ratio > tMax) return false;
+      if (ratio > tMin) tMin = ratio;
+    } else {
+      if (ratio < tMin) return false;
+      if (ratio < tMax) tMax = ratio;
+    }
+
+    return true;
+  };
+
+  if (
+    !clip(-dx, x1 - minX) ||
+    !clip(dx, maxX - x1) ||
+    !clip(-dy, y1 - minY) ||
+    !clip(dy, maxY - y1)
+  ) {
+    return null;
+  }
+
+  return tMin >= 0 && tMin <= 1 ? tMin : null;
+}
+
+function pointInsideTrigger(
+  x: number,
+  y: number,
+  trigger: any
+) {
+  return (
+    x >= trigger.xMin &&
+    x <= trigger.xMax &&
+    y >= trigger.yMin &&
+    y <= trigger.yMax
+  );
+}
+
+// Estes componentes ficam fora de GameScreen.
+// Assim, digitar no campo de senha não os recria e não perde o foco.
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <Text
+      style={{
+        color: '#d6ad70',
+        fontSize: 12,
+        fontWeight: 'bold',
+        letterSpacing: 1.2,
+        marginBottom: 9,
+      }}
+    >
+      {children}
+    </Text>
+  );
+}
+
+function Section({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <View
+      style={{
+        backgroundColor: '#211a14',
+        borderWidth: 1,
+        borderColor: '#665039',
+        borderRadius: 9,
+        padding: 12,
+        marginBottom: 12,
+      }}
+    >
+      <SectionTitle>{title}</SectionTitle>
+      {children}
+    </View>
+  );
+}
 
 export default function GameScreen({
   characterId,
@@ -74,6 +175,8 @@ export default function GameScreen({
 
   const [battleTrigger, setBattleTrigger] = useState<number | null>(null);
 
+  const [dialogueTrigger, setDialogueTrigger] = useState<number | null>(null);
+
   const [battle, setBattle] = useState(false);
 
   const [dialogue, setDialogue] = useState<Fala[] | null>(null);
@@ -82,11 +185,13 @@ export default function GameScreen({
 
   const [completed, setCompleted] = useState<Record<number, number[]>>({});
 
+  const awaitingTriggerExit = useRef<Set<string>>(new Set());
+
   const [menu, setMenu] = useState(false);
 
   const [moving, setMoving] = useState(false);
 
-  const [frame, setFrame] = useState(0);
+  const [frame, setFrame] = useState(1);
 
   const [devAuthorized, setDevAuthorized] = useState(false);
 
@@ -100,13 +205,21 @@ export default function GameScreen({
 
   const [showGrid, setShowGrid] = useState(false);
 
+  const [showTriggers, setShowTriggers] = useState(false);
+
+  const [showFullMap, setShowFullMap] = useState(false);
+
+  const [movementMode, setMovementMode] = useState<'arrows' | 'joystick'>('arrows');
+
   const [loading, setLoading] = useState(true);
 
   const [notice, setNotice] = useState('');
 
   const { width, height } = useWindowDimensions();
 
-  const zoom = 3.5;
+  const zoom = showFullMap
+    ? Math.min(width / 1024, height / 1024)
+    : 3.5;
 
   const sceneW = 1024 * zoom;
   const sceneH = 1024 * zoom;
@@ -119,17 +232,17 @@ export default function GameScreen({
   const centerY =
     height * 0.43 - (pos.y + 16) * zoom;
 
-  const translateX = Math.min(
-    0,
-    Math.max(width - sceneW, centerX)
-  );
+  const translateX = showFullMap
+    ? (width - sceneW) / 2
+    : Math.min(0, Math.max(width - sceneW, centerX));
 
-  const translateY = Math.min(
-    0,
-    Math.max(height - sceneH, centerY)
-  );
+  const translateY = showFullMap
+    ? (height - sceneH) / 2
+    : Math.min(0, Math.max(height - sceneH, centerY));
 
   const moveRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const movementBlockedRef = useRef(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -146,6 +259,7 @@ export default function GameScreen({
 
         if (pending.situacao === 'em_andamento') {
           setBattleEnemy(pending.inimigo.codigo);
+          movementBlockedRef.current = true;
           setBattle(true);
         }
       } catch (err) {
@@ -172,22 +286,34 @@ export default function GameScreen({
     };
   }, []);
 
-  // Animação dos quadros de caminhada.
   useEffect(() => {
-    if (!moving) {
-      setFrame(0);
-      return;
-    }
+    if (!moving) return;
 
     const timer = setInterval(() => {
-      setFrame(value => (value + 1) % 8);
+      setFrame(value => (value >= 7 ? 1 : value + 1));
     }, 140);
 
     return () => clearInterval(timer);
   }, [moving]);
 
+  function stopMove() {
+    setMoving(false);
+
+    if (moveRef.current) {
+      clearInterval(moveRef.current);
+    }
+
+    moveRef.current = null;
+  }
+
   const move = useCallback((dx: number, dy: number) => {
-    if (battle || dialogue || menu || devModal) {
+    if (
+      movementBlockedRef.current ||
+      battle ||
+      dialogue ||
+      menu ||
+      devModal
+    ) {
       return;
     }
 
@@ -201,11 +327,11 @@ export default function GameScreen({
     const footOffset = level === 3 ? 16 : 22;
 
     const valid = (x: number, y: number) =>
-      paths.some(r =>
-        x + 16 >= r.xMin &&
-        x + 16 <= r.xMax &&
-        y + footOffset >= r.yMin &&
-        y + footOffset <= r.yMax
+      paths.some(path =>
+        x + 16 >= path.xMin &&
+        x + 16 <= path.xMax &&
+        y + footOffset >= path.yMin &&
+        y + footOffset <= path.yMax
       );
 
     const xOk = valid(nx, old.y);
@@ -215,14 +341,10 @@ export default function GameScreen({
       return;
     }
 
-    const next = {
+    let next = {
       x: xOk ? nx : old.x,
       y: yOk ? ny : old.y,
     };
-
-    posRef.current = next;
-
-    setPos(next);
 
     if (dx < 0) {
       setDirection(1);
@@ -234,39 +356,119 @@ export default function GameScreen({
       setDirection(0);
     }
 
-    const px = next.x + 16;
-    const py = next.y + footOffset;
+    const oldFoot = {
+      x: old.x + 16,
+      y: old.y + footOffset,
+    };
+
+    const nextFoot = {
+      x: next.x + 16,
+      y: next.y + footOffset,
+    };
 
     const done = completed[level] || [];
 
-    const triggerIndex = activeLevel.gatilhos.findIndex(
-      (g, i) =>
-        !done.includes(i) &&
-        px >= g.xMin &&
-        px <= g.xMax &&
-        py >= g.yMin &&
-        py <= g.yMax
-    );
+    // Identifica os gatilhos dos quais o personagem saiu neste movimento.
+    const exitedTriggersThisMove = new Set<string>();
+
+    for (const key of Array.from(awaitingTriggerExit.current)) {
+      const [triggerLevel, triggerIndex] = key.split(':').map(Number);
+
+      if (triggerLevel !== level) continue;
+
+      const trigger = activeLevel.gatilhos[triggerIndex];
+
+      if (!trigger) {
+        awaitingTriggerExit.current.delete(key);
+        continue;
+      }
+
+      const stillInside = pointInsideTrigger(
+        nextFoot.x,
+        nextFoot.y,
+        trigger
+      );
+
+      if (!stillInside) {
+        awaitingTriggerExit.current.delete(key);
+
+        // Impede uma nova ativação no mesmo movimento em que saiu.
+        exitedTriggersThisMove.add(key);
+      }
+    }
+
+    let triggerIndex = -1;
+
+    let triggerEntry = Number.POSITIVE_INFINITY;
+
+    activeLevel.gatilhos.forEach((trigger, index) => {
+      const key = `${level}:${index}`;
+
+      if (done.includes(index)) return;
+
+      // Não ativa enquanto estiver aguardando a saída.
+      // Também não ativa novamente no próprio movimento de saída.
+      if (
+        awaitingTriggerExit.current.has(key) ||
+        exitedTriggersThisMove.has(key)
+      ) {
+        return;
+      }
+
+      const entry = segmentRectEntry(
+        oldFoot.x,
+        oldFoot.y,
+        nextFoot.x,
+        nextFoot.y,
+        trigger.xMin,
+        trigger.yMin,
+        trigger.xMax,
+        trigger.yMax
+      );
+
+      if (entry !== null && entry < triggerEntry) {
+        triggerEntry = entry;
+        triggerIndex = index;
+      }
+    });
 
     if (triggerIndex >= 0) {
       const trigger = activeLevel.gatilhos[triggerIndex];
+
+      if (Number.isFinite(triggerEntry)) {
+        next = {
+          x: old.x + (next.x - old.x) * triggerEntry,
+          y: old.y + (next.y - old.y) * triggerEntry,
+        };
+      }
+
+      posRef.current = next;
+
+      setPos(next);
+
+      movementBlockedRef.current = true;
+
+      stopMove();
 
       if (trigger.tipo === 'luta') {
         setBattleEnemy(
           trigger.inimigo ||
           enemies[
-            Math.floor(
-              Math.random() * Math.max(enemies.length, 1)
-            )
+            Math.floor(Math.random() * Math.max(enemies.length, 1))
           ] ||
           'lobo'
         );
 
         setBattleTrigger(triggerIndex);
+
         setBattle(true);
+
+        return;
       }
 
       if (trigger.tipo === 'historia') {
+        setDialogueTrigger(triggerIndex);
+
         const lines: Fala[] =
           trigger.idDialogo === 'conversa_elfa'
             ? [
@@ -306,26 +508,59 @@ export default function GameScreen({
 
         setDialogue(lines);
         setDialogueIndex(0);
+
+        return;
       }
 
       if (trigger.tipo === 'proxima_fase' && level < 3) {
         const spawn = niveis[level + 1].posicaoInicial;
 
+        setCompleted(oldCompleted => ({
+          ...oldCompleted,
+          [level]: [
+            ...(oldCompleted[level] || []),
+            triggerIndex,
+          ],
+        }));
+
         posRef.current = spawn;
 
         setLevel(level + 1);
         setPos(spawn);
+
+        movementBlockedRef.current = false;
+
+        return;
       }
 
       if (trigger.tipo === 'fase_anterior' && level > 1) {
         const spawn = niveis[level - 1].posicaoInicial;
 
+        setCompleted(oldCompleted => ({
+          ...oldCompleted,
+          [level]: [
+            ...(oldCompleted[level] || []),
+            triggerIndex,
+          ],
+        }));
+
         posRef.current = spawn;
 
         setLevel(level - 1);
         setPos(spawn);
+
+        movementBlockedRef.current = false;
+
+        return;
       }
+
+      movementBlockedRef.current = false;
+
+      return;
     }
+
+    posRef.current = next;
+    setPos(next);
   }, [
     activeLevel,
     battle,
@@ -338,16 +573,27 @@ export default function GameScreen({
     player,
   ]);
 
-  // Velocidade reduzida:
-  // Antes: 8 pixels a cada 115ms.
-  // Agora: 3 pixels a cada 140ms.
   const startMove = (dx: number, dy: number) => {
+    if (
+      movementBlockedRef.current ||
+      battle ||
+      dialogue ||
+      menu ||
+      devModal
+    ) {
+      return;
+    }
+
+    if (moveRef.current) {
+      clearInterval(moveRef.current);
+    }
+
     setMoving(true);
 
     move(dx, dy);
 
-    if (moveRef.current) {
-      clearInterval(moveRef.current);
+    if (movementBlockedRef.current) {
+      return;
     }
 
     moveRef.current = setInterval(() => {
@@ -355,29 +601,32 @@ export default function GameScreen({
     }, 140);
   };
 
-  const stopMove = () => {
-    setMoving(false);
-
-    if (moveRef.current) {
-      clearInterval(moveRef.current);
-    }
-
-    moveRef.current = null;
-  };
-
   const finishBattle = (
     result: 'vitoria' | 'derrota' | 'fuga'
   ) => {
+    stopMove();
+
     setBattle(false);
 
-    if (result === 'vitoria' && battleTrigger !== null) {
-      setCompleted(old => ({
-        ...old,
-        [level]: [
-          ...(old[level] || []),
-          battleTrigger,
-        ],
-      }));
+    movementBlockedRef.current = false;
+
+    if (battleTrigger !== null) {
+      if (result === 'vitoria') {
+        // Somente a vitória remove definitivamente o gatilho.
+        setCompleted(old => ({
+          ...old,
+          [level]: Array.from(new Set([
+            ...(old[level] || []),
+            battleTrigger,
+          ])),
+        }));
+      } else if (result !== 'derrota') {
+        // Na fuga, o gatilho continua disponível,
+        // mas exige que o personagem saia antes de retornar.
+        awaitingTriggerExit.current.add(
+          `${level}:${battleTrigger}`
+        );
+      }
     }
 
     if (result === 'derrota') {
@@ -413,11 +662,23 @@ export default function GameScreen({
 
   const currentLine = dialogue?.[dialogueIndex];
 
+  // As imagens específicas dos personagens de diálogo
+  // serão ajustadas na próxima etapa.
   const dialoguePortrait = currentLine?.nome.includes('Elfa')
     ? NPCS.elfa
     : currentLine?.nome.includes('Anão')
     ? NPCS.anao
     : FIGHTERS[currentClass] || FIGHTERS.guerreiro;
+
+  const closeDevModal = () => {
+    setDevModal(false);
+    setDevError('');
+  };
+
+  const closeMenu = () => {
+    setMenu(false);
+    stopMove();
+  };
 
   return (
     <View style={styles.gameRoot}>
@@ -481,14 +742,20 @@ export default function GameScreen({
           <View style={{ flexDirection: 'row', gap: 6 }}>
             <Pressable
               style={styles.menuButton}
-              onPress={() => setDevModal(true)}
+              onPress={() => {
+                stopMove();
+                setDevModal(true);
+              }}
             >
               <Text style={styles.menuButtonText}>⚙</Text>
             </Pressable>
 
             <Pressable
               style={styles.menuButton}
-              onPress={() => setMenu(true)}
+              onPress={() => {
+                stopMove();
+                setMenu(true);
+              }}
             >
               <Text style={styles.menuButtonText}>☰</Text>
             </Pressable>
@@ -498,59 +765,68 @@ export default function GameScreen({
         <StatusHUD character={player} />
 
         {/* CONTROLES */}
-        <View style={styles.controls}>
-          <View style={styles.dpad}>
-            <View style={styles.dpadRow}>
-              <View style={styles.dpadEmpty} />
+        {!dialogue && !movementBlockedRef.current && (
+          <View style={styles.controls}>
+            {movementMode === 'arrows' ? (
+              <View style={styles.dpad}>
+                <View style={styles.dpadRow}>
+                  <View style={styles.dpadEmpty} />
 
-              <DirectionalControl
-                label="▲"
-                onStart={() => startMove(0, -3)}
-                onStop={stopMove}
-              />
+                  <DirectionalControl
+                    label="▲"
+                    onStart={() => startMove(0, -3)}
+                    onStop={stopMove}
+                  />
 
-              <View style={styles.dpadEmpty} />
-            </View>
+                  <View style={styles.dpadEmpty} />
+                </View>
 
-            <View style={styles.dpadRow}>
-              <DirectionalControl
-                label="◀"
-                onStart={() => startMove(-3, 0)}
-                onStop={stopMove}
-              />
+                <View style={styles.dpadRow}>
+                  <DirectionalControl
+                    label="◀"
+                    onStart={() => startMove(-3, 0)}
+                    onStop={stopMove}
+                  />
 
-              <View style={styles.dpadCenter}>
-                <Text style={styles.dpadCenterText}>✦</Text>
+                  <View style={styles.dpadCenter}>
+                    <Text style={styles.dpadCenterText}>✦</Text>
+                  </View>
+
+                  <DirectionalControl
+                    label="▶"
+                    onStart={() => startMove(3, 0)}
+                    onStop={stopMove}
+                  />
+                </View>
+
+                <View style={styles.dpadRow}>
+                  <View style={styles.dpadEmpty} />
+
+                  <DirectionalControl
+                    label="▼"
+                    onStart={() => startMove(0, 3)}
+                    onStop={stopMove}
+                  />
+
+                  <View style={styles.dpadEmpty} />
+                </View>
               </View>
-
-              <DirectionalControl
-                label="▶"
-                onStart={() => startMove(3, 0)}
+            ) : (
+              <VirtualJoystick
+                onDirection={(dx, dy) => startMove(dx * 3, dy * 3)}
                 onStop={stopMove}
               />
-            </View>
+            )}
 
-            <View style={styles.dpadRow}>
-              <View style={styles.dpadEmpty} />
-
-              <DirectionalControl
-                label="▼"
-                onStart={() => startMove(0, 3)}
-                onStop={stopMove}
-              />
-
-              <View style={styles.dpadEmpty} />
-            </View>
+            <Pressable
+              style={styles.actionCircle}
+              onPress={() => void loadData()}
+            >
+              <Text style={styles.actionCircleText}>⟳</Text>
+              <Text style={styles.actionCaption}>STATUS</Text>
+            </Pressable>
           </View>
-
-          <Pressable
-            style={styles.actionCircle}
-            onPress={() => void loadData()}
-          >
-            <Text style={styles.actionCircleText}>⟳</Text>
-            <Text style={styles.actionCaption}>STATUS</Text>
-          </Pressable>
-        </View>
+        )}
 
         {/* FERRAMENTAS DO MODO DESENVOLVEDOR */}
         {devAuthorized && (
@@ -576,10 +852,7 @@ export default function GameScreen({
 
             <Pressable
               onPress={() => setShowPaths(v => !v)}
-              style={{
-                backgroundColor: '#263b2c',
-                padding: 6,
-              }}
+              style={{ backgroundColor: '#263b2c', padding: 6 }}
             >
               <Text style={{ color: '#fff', fontSize: 10 }}>
                 CAMINHOS
@@ -588,18 +861,25 @@ export default function GameScreen({
 
             <Pressable
               onPress={() => setShowGrid(v => !v)}
-              style={{
-                backgroundColor: '#263b2c',
-                padding: 6,
-              }}
+              style={{ backgroundColor: '#263b2c', padding: 6 }}
             >
               <Text style={{ color: '#fff', fontSize: 10 }}>
                 GRADE
               </Text>
             </Pressable>
+
+            <Pressable
+              onPress={() => setShowTriggers(v => !v)}
+              style={{ backgroundColor: '#263b2c', padding: 6 }}
+            >
+              <Text style={{ color: '#fff', fontSize: 10 }}>
+                GATILHOS
+              </Text>
+            </Pressable>
           </View>
         )}
 
+        {/* CAMINHOS */}
         {showPaths && devAuthorized && (
           <View
             pointerEvents="none"
@@ -629,6 +909,7 @@ export default function GameScreen({
           </View>
         )}
 
+        {/* GRADE */}
         {showGrid && devAuthorized && (
           <View
             pointerEvents="none"
@@ -665,6 +946,52 @@ export default function GameScreen({
                 />
               </React.Fragment>
             ))}
+          </View>
+        )}
+
+        {/* GATILHOS */}
+        {showTriggers && devAuthorized && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: translateX,
+              top: translateY,
+              width: sceneW,
+              height: sceneH,
+            }}
+          >
+            {activeLevel.gatilhos.map((g: any, i: number) => {
+              const isCompleted = (completed[level] || []).includes(i);
+
+              if (isCompleted) return null;
+
+              return (
+                <View
+                  key={`trigger-${i}`}
+                  style={{
+                    position: 'absolute',
+                    left: g.xMin * zoom,
+                    top: g.yMin * zoom,
+                    width: (g.xMax - g.xMin) * zoom,
+                    height: (g.yMax - g.yMin) * zoom,
+                    borderWidth: 2,
+                    borderColor:
+                      g.tipo === 'luta'
+                        ? '#ff4545'
+                        : g.tipo === 'historia'
+                        ? '#4db8ff'
+                        : '#ffd34d',
+                    backgroundColor:
+                      g.tipo === 'luta'
+                        ? 'rgba(255,50,50,0.22)'
+                        : g.tipo === 'historia'
+                        ? 'rgba(50,150,255,0.22)'
+                        : 'rgba(255,210,50,0.22)',
+                  }}
+                />
+              );
+            })}
           </View>
         )}
 
@@ -708,6 +1035,16 @@ export default function GameScreen({
                   } else {
                     setDialogue(null);
                     setDialogueIndex(0);
+
+                    if (dialogueTrigger !== null) {
+                      awaitingTriggerExit.current.add(
+                        `${level}:${dialogueTrigger}`
+                      );
+                    }
+
+                    setDialogueTrigger(null);
+
+                    movementBlockedRef.current = false;
                   }
                 }}
               />
@@ -719,138 +1056,314 @@ export default function GameScreen({
       {/* MODAL DO DESENVOLVEDOR */}
       {devModal && (
         <View style={styles.menuBackdrop}>
-          <Panel style={{ width: '88%', maxWidth: 380 }}>
-            <Text style={styles.sectionTitle}>
-              🛠 MODO DESENVOLVEDOR
-            </Text>
+          {/* Área externa: tocar aqui fecha o modal. */}
+          <Pressable
+            onPress={closeDevModal}
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+            }}
+          />
 
-            {devAuthorized ? (
-              <>
-                <Text style={styles.body}>
-                  Ferramentas de inspeção do mapa liberadas.
+          {/* O conteúdo não fica mais dentro de um Pressable. */}
+          <View
+            style={{
+              width: '88%',
+              maxWidth: 420,
+              maxHeight: '88%',
+            }}
+          >
+            <ScrollView
+              showsVerticalScrollIndicator
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              contentContainerStyle={{ flexGrow: 1 }}
+            >
+              <Panel style={{ width: '100%' }}>
+                <Text style={styles.sectionTitle}>
+                  🛠 MODO DESENVOLVEDOR
                 </Text>
 
-                <Button
-                  title={
-                    showPaths
-                      ? 'OCULTAR CAMINHOS'
-                      : 'MOSTRAR CAMINHOS'
-                  }
-                  onPress={() => setShowPaths(v => !v)}
-                />
+                {devAuthorized ? (
+                  <>
+                    <Text style={styles.body}>
+                      Ferramentas de inspeção do mapa.
+                    </Text>
+
+                    <Section title="VISUALIZAÇÃO DO MAPA">
+                      <Button
+                        title={showPaths ? 'OCULTAR CAMINHOS' : 'MOSTRAR CAMINHOS'}
+                        onPress={() => setShowPaths(v => !v)}
+                      />
+
+                      <Button
+                        title={showGrid ? 'OCULTAR GRADE' : 'MOSTRAR GRADE'}
+                        onPress={() => setShowGrid(v => !v)}
+                      />
+
+                      <Button
+                        title={showTriggers ? 'OCULTAR GATILHOS' : 'MOSTRAR GATILHOS'}
+                        onPress={() => setShowTriggers(v => !v)}
+                      />
+
+                      <Button
+                        title={
+                          showFullMap
+                            ? 'VOLTAR AO ZOOM DO PERSONAGEM'
+                            : 'VISUALIZAR MAPA INTEIRO'
+                        }
+                        onPress={() => setShowFullMap(v => !v)}
+                      />
+                    </Section>
+
+                    <Section title="ACESSO DO DESENVOLVEDOR">
+                      <Button
+                        title="DESATIVAR MODO DEV"
+                        color="#9e3535"
+                        onPress={() => {
+                          setDevAuthorized(false);
+                          setShowPaths(false);
+                          setShowGrid(false);
+                          setShowTriggers(false);
+                          setShowFullMap(false);
+                          closeDevModal();
+                        }}
+                      />
+                    </Section>
+                  </>
+                ) : (
+                  <Section title="AUTENTICAÇÃO">
+                    <Text style={styles.body}>
+                      Digite a senha de desenvolvedor para liberar as ferramentas de inspeção.
+                    </Text>
+
+                    <Field
+                      label="SENHA DO DESENVOLVEDOR"
+                      value={devPassword}
+                      onChangeText={setDevPassword}
+                      secureTextEntry
+                      showPasswordToggle
+                      placeholder="Senha de desenvolvedor"
+                    />
+
+                    {devError ? (
+                      <Text style={styles.error}>{devError}</Text>
+                    ) : null}
+
+                    <Button
+                      title="ENTRAR"
+                      onPress={() => {
+                        const expected =
+                          process.env.EXPO_PUBLIC_DEV_PASSWORD ||
+                          'admin123';
+
+                        if (devPassword === expected) {
+                          setDevAuthorized(true);
+                          setDevError('');
+                          setDevPassword('');
+                        } else {
+                          setDevError(
+                            'Senha de desenvolvedor incorreta!'
+                          );
+                        }
+                      }}
+                    />
+                  </Section>
+                )}
 
                 <Button
-                  title={
-                    showGrid
-                      ? 'OCULTAR GRADE'
-                      : 'MOSTRAR GRADE'
-                  }
-                  onPress={() => setShowGrid(v => !v)}
+                  title="FECHAR"
+                  color="#51402d"
+                  onPress={closeDevModal}
                 />
-
-                <Button
-                  title="DESATIVAR MODO DEV"
-                  color="#9e3535"
-                  onPress={() => {
-                    setDevAuthorized(false);
-                    setShowPaths(false);
-                    setShowGrid(false);
-                    setDevModal(false);
-                  }}
-                />
-              </>
-            ) : (
-              <>
-                <Text style={styles.body}>
-                  Digite a senha de desenvolvedor para liberar as ferramentas de edição.
-                </Text>
-
-                <TextInput
-                  value={devPassword}
-                  onChangeText={setDevPassword}
-                  secureTextEntry
-                  placeholder="Senha de desenvolvedor"
-                  placeholderTextColor="#8c8174"
-                  style={styles.input}
-                />
-
-                {devError ? (
-                  <Text style={styles.error}>{devError}</Text>
-                ) : null}
-
-                <Button
-                  title="ENTRAR"
-                  onPress={() => {
-                    const expected =
-                      process.env.EXPO_PUBLIC_DEV_PASSWORD ||
-                      'admin123';
-
-                    if (devPassword === expected) {
-                      setDevAuthorized(true);
-                      setDevError('');
-                      setDevPassword('');
-                    } else {
-                      setDevError(
-                        'Senha de desenvolvedor incorreta!'
-                      );
-                    }
-                  }}
-                />
-              </>
-            )}
-
-            <Button
-              title="FECHAR"
-              color="#51402d"
-              onPress={() => {
-                setDevModal(false);
-                setDevError('');
-              }}
-            />
-          </Panel>
+              </Panel>
+            </ScrollView>
+          </View>
         </View>
       )}
 
       {/* MENU PRINCIPAL */}
       {menu && (
         <View style={styles.menuBackdrop}>
-          <Panel style={{ width: '88%', maxWidth: 360 }}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.sectionTitle}>MENU</Text>
+          <Pressable
+            onPress={closeMenu}
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+            }}
+          />
 
-              <Pressable onPress={() => setMenu(false)}>
-                <Text style={styles.link}>FECHAR ✕</Text>
-              </Pressable>
-            </View>
+          <View
+            style={{
+              width: '88%',
+              maxWidth: 420,
+              maxHeight: '88%',
+            }}
+          >
+            <ScrollView
+              showsVerticalScrollIndicator
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              contentContainerStyle={{ flexGrow: 1 }}
+            >
+              <Panel style={{ width: '100%' }}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionTitle}>MENU</Text>
 
-            <Text style={styles.body}>
-              Cinzas de Eldrhaven
-            </Text>
+                  <Pressable onPress={closeMenu}>
+                    <Text style={styles.link}>FECHAR ✕</Text>
+                  </Pressable>
+                </View>
 
-            <Button
-              title="ATUALIZAR STATUS"
-              onPress={() => {
-                setMenu(false);
-                void loadData();
-              }}
-              color="#315b3b"
-            />
+                <Text style={styles.body}>
+                  Cinzas de Eldrhaven
+                </Text>
 
-            <Button
-              title="TROCAR PERSONAGEM"
-              onPress={() => {
-                setMenu(false);
-                onChangeCharacter();
-              }}
-              color="#51402d"
-            />
+                <Section title="CONFIGURAÇÕES DE MOVIMENTAÇÃO">
+                  <Text style={[styles.body, { marginBottom: 10 }]}>
+                    Escolha como deseja controlar seu personagem.
+                  </Text>
 
-            <Button
-              title="SAIR DA CONTA"
-              onPress={onLogout}
-              color="#9e3535"
-            />
-          </Panel>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      gap: 8,
+                    }}
+                  >
+                    <Pressable
+                      onPress={() => {
+                        stopMove();
+                        setMovementMode('arrows');
+                      }}
+                      style={{
+                        flex: 1,
+                        minHeight: 68,
+                        borderRadius: 8,
+                        borderWidth: 2,
+                        borderColor:
+                          movementMode === 'arrows'
+                            ? '#d6ad70'
+                            : '#665039',
+                        backgroundColor:
+                          movementMode === 'arrows'
+                            ? '#59432b'
+                            : '#30251b',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: 8,
+                      }}
+                    >
+                      <Text style={{ fontSize: 22, color: '#f0d09a' }}>
+                        ⊕
+                      </Text>
+
+                      <Text
+                        style={{
+                          color: '#fff',
+                          fontSize: 11,
+                          fontWeight: 'bold',
+                          marginTop: 4,
+                        }}
+                      >
+                        SETAS
+                      </Text>
+
+                      <Text
+                        style={{
+                          color: movementMode === 'arrows' ? '#b9f2b9' : '#b5a38c',
+                          fontSize: 10,
+                        }}
+                      >
+                        {movementMode === 'arrows' ? 'ATIVO' : 'SELECIONAR'}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        stopMove();
+                        setMovementMode('joystick');
+                      }}
+                      style={{
+                        flex: 1,
+                        minHeight: 68,
+                        borderRadius: 8,
+                        borderWidth: 2,
+                        borderColor:
+                          movementMode === 'joystick'
+                            ? '#d6ad70'
+                            : '#665039',
+                        backgroundColor:
+                          movementMode === 'joystick'
+                            ? '#59432b'
+                            : '#30251b',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: 8,
+                      }}
+                    >
+                      <Text style={{ fontSize: 22, color: '#f0d09a' }}>
+                        ◉
+                      </Text>
+
+                      <Text
+                        style={{
+                          color: '#fff',
+                          fontSize: 11,
+                          fontWeight: 'bold',
+                          marginTop: 4,
+                        }}
+                      >
+                        JOYSTICK
+                      </Text>
+
+                      <Text
+                        style={{
+                          color: movementMode === 'joystick' ? '#b9f2b9' : '#b5a38c',
+                          fontSize: 10,
+                        }}
+                      >
+                        {movementMode === 'joystick' ? 'ATIVO' : 'SELECIONAR'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </Section>
+
+                <Section title="PERSONAGEM">
+                  <Button
+                    title="ATUALIZAR STATUS"
+                    onPress={() => {
+                      closeMenu();
+                      void loadData();
+                    }}
+                    color="#315b3b"
+                  />
+
+                  <Button
+                    title="TROCAR PERSONAGEM"
+                    onPress={() => {
+                      closeMenu();
+                      onChangeCharacter();
+                    }}
+                    color="#51402d"
+                  />
+                </Section>
+
+                <Section title="CONTA">
+                  <Button
+                    title="SAIR DA CONTA"
+                    onPress={onLogout}
+                    color="#9e3535"
+                  />
+                </Section>
+              </Panel>
+            </ScrollView>
+          </View>
         </View>
       )}
     </View>
