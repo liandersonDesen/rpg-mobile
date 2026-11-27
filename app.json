@@ -5,6 +5,7 @@
     "version": "1.0.0",
     "orientation": "landscape",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/icon.png",
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -24,10 +25,22 @@
       ]
     ],
     "android": {
-      "package": "com.eldrhaven.rpg"
+      "package": "com.eldrhaven.rpg",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#100d0a"
+      }
     },
     "ios": {
       "bundleIdentifier": "com.eldrhaven.rpg"
+    },
+    "extra": {
+      "expo-navigation-bar": {
+        "hidden": true
+      },
+      "eas": {
+        "projectId": "3703ba87-e307-409f-89d8-09b7d45f93ab"
+      }
     }
   }
 }
